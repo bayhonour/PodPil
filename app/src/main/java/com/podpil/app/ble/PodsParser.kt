@@ -16,8 +16,33 @@ object PodsParser {
 
     private const val UNKNOWN = 0x0F
 
-    fun parse(data: ByteArray, rssi: Int): PodsStatus? {
-        if (data.size < 8 || data[0] != 0x07.toByte()) return null
+    /** Apple verisi TLV dizisidir: [tip][uzunluk][veri]… — içinden tipleri çıkarır. */
+    fun types(data: ByteArray): List<Int> {
+        val out = mutableListOf<Int>()
+        var i = 0
+        while (i + 1 < data.size) {
+            out += data[i].u()
+            val len = data[i + 1].u()
+            i += 2 + len
+        }
+        return out
+    }
+
+    /** 0x07 kaydını dizinin neresinde olursa olsun bulur. */
+    fun findProximity(data: ByteArray): ByteArray? {
+        var i = 0
+        while (i + 1 < data.size) {
+            val type = data[i].u()
+            val len = data[i + 1].u()
+            if (type == 0x07) return data.copyOfRange(i, minOf(data.size, i + 2 + len))
+            i += 2 + len
+        }
+        return null
+    }
+
+    fun parse(raw: ByteArray, rssi: Int): PodsStatus? {
+        val data = findProximity(raw) ?: return null
+        if (data.size < 8) return null
 
         val modelId = (data[4].u() shl 8) or data[3].u()
         val status = data[5].u()
@@ -61,6 +86,9 @@ object PodsParser {
     }
 
     private fun Byte.u(): Int = toInt() and 0xFF
+
+    fun hex(data: ByteArray, max: Int = 14): String =
+        data.take(max).joinToString(" ") { "%02X".format(it.toInt() and 0xFF) } + if (data.size > max) " …" else ""
 }
 
 data class Pod(

@@ -483,10 +483,21 @@ private fun SearchingCard() {
             )
             val stats by PodsScanner.stats.collectAsStateWithLifecycle()
             Spacer(Modifier.height(14.dp))
+            val debug by PodsScanner.debug.collectAsStateWithLifecycle()
             Text(
                 "Apple sinyali: ${stats.first}  ·  AirPods paketi: ${stats.second}",
                 color = TextFaint, fontSize = 12.sp, textAlign = TextAlign.Center,
             )
+            if (debug.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(
+                        debug,
+                        color = TextFaint, fontSize = 11.sp, lineHeight = 15.sp, textAlign = TextAlign.Center,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    )
+                }
+            }
         }
     }
 }

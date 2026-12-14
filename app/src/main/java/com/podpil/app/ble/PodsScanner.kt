@@ -37,6 +37,12 @@ object PodsScanner {
     private val _stats = MutableStateFlow(0 to 0)
     val stats: StateFlow<Pair<Int, Int>> = _stats.asStateFlow()
 
+    /** Tanı: görülen Apple mesaj tipleri ve son 0x07 (yoksa son Apple) verisi. */
+    private val _debug = MutableStateFlow("")
+    val debug: StateFlow<String> = _debug.asStateFlow()
+    private val seenTypes = sortedSetOf<Int>()
+    private var lastProximityHex: String? = null
+
     private val _scanning = MutableStateFlow(false)
     val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
 
@@ -153,7 +159,14 @@ object PodsScanner {
     private fun handle(result: ScanResult) {
                 val data = result.scanRecord?.getManufacturerSpecificData(APPLE_ID) ?: return
         val parsed = if (result.rssi >= MIN_RSSI) PodsParser.parse(data, result.rssi) else null
+        val types = PodsParser.types(data)
+        val prox = PodsParser.findProximity(data)
+        val hex = PodsParser.hex(prox ?: data)
         main.post {
+            seenTypes.addAll(types)
+            if (prox != null) lastProximityHex = hex
+            _debug.value = "Tipler: " + seenTypes.joinToString(", ") { "%02X".format(it) } +
+                "\nSon: " + (lastProximityHex ?: hex) + "  (${result.rssi} dBm)"
             val (apple, pods) = _stats.value
             _stats.value = (apple + 1) to (pods + if (parsed != null) 1 else 0)
         }
