@@ -72,13 +72,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.podpil.app.Perms
 import com.podpil.app.Prefs
+import com.podpil.app.ble.ConnectedHeadset
+import com.podpil.app.ble.ConnectedWatcher
 import com.podpil.app.ble.Pod
 import com.podpil.app.ble.PodKind
 import com.podpil.app.ble.PodsScanner
 import com.podpil.app.ble.PodsStatus
 import com.podpil.app.service.PodsService
 
-private enum class Screen { PERMISSION, BLUETOOTH_OFF, LOCATION_OFF, SEARCHING, DEVICE }
+private enum class Screen { PERMISSION, BLUETOOTH_OFF, LOCATION_OFF, SEARCHING, CONNECTED, DEVICE }
 
 private const val UI_TAG = "ui"
 
@@ -94,6 +96,9 @@ fun PodPilApp() {
     var askedOnce by remember { mutableStateOf(false) }
 
     val status by PodsScanner.state.collectAsStateWithLifecycle()
+    val connected by ConnectedWatcher.state.collectAsStateWithLifecycle()
+    var lastConnected by remember { mutableStateOf<ConnectedHeadset?>(null) }
+    LaunchedEffect(connected) { connected?.let { lastConnected = it } }
     var lastStatus by remember { mutableStateOf<PodsStatus?>(null) }
     LaunchedEffect(status) { status?.let { lastStatus = it } }
 
@@ -106,9 +111,15 @@ fun PodPilApp() {
                     btOn = PodsScanner.isBluetoothOn(ctx)
                     locOn = Perms.locationEnabled(ctx)
                     notifyOn = Prefs.notifyEnabled(ctx)
-                    if (hasScan) PodsScanner.acquire(ctx, UI_TAG, lowLatency = true)
+                    if (hasScan) {
+                        PodsScanner.acquire(ctx, UI_TAG, lowLatency = true)
+                        ConnectedWatcher.acquire(ctx, UI_TAG)
+                    }
                 }
-                Lifecycle.Event.ON_STOP -> PodsScanner.release(UI_TAG)
+                Lifecycle.Event.ON_STOP -> {
+                    PodsScanner.release(UI_TAG)
+                    ConnectedWatcher.release(UI_TAG)
+                }
                 else -> Unit
             }
         }
@@ -116,6 +127,7 @@ fun PodPilApp() {
         onDispose {
             owner.lifecycle.removeObserver(obs)
             PodsScanner.release(UI_TAG)
+            ConnectedWatcher.release(UI_TAG)
         }
     }
 
@@ -159,13 +171,15 @@ fun PodPilApp() {
         !hasScan -> Screen.PERMISSION
         !btOn -> Screen.BLUETOOTH_OFF
         !locOn -> Screen.LOCATION_OFF
-        status == null -> Screen.SEARCHING
-        else -> Screen.DEVICE
+        status != null -> Screen.DEVICE
+        connected != null -> Screen.CONNECTED
+        else -> Screen.SEARCHING
     }
 
     val accent by animateColorAsState(
         when (screen) {
             Screen.DEVICE -> levelColor(status?.let { lowest(it) }, false)
+            Screen.CONNECTED -> levelColor(connected?.level, false)
             Screen.BLUETOOTH_OFF, Screen.LOCATION_OFF -> Coral
             else -> Sky
         },
@@ -182,7 +196,10 @@ fun PodPilApp() {
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Header(live = screen == Screen.DEVICE, active = screen == Screen.SEARCHING || screen == Screen.DEVICE)
+            Header(
+                live = screen == Screen.DEVICE || screen == Screen.CONNECTED,
+                active = screen == Screen.SEARCHING || screen == Screen.DEVICE || screen == Screen.CONNECTED,
+            )
 
             AnimatedContent(
                 targetState = screen,
@@ -228,6 +245,7 @@ fun PodPilApp() {
                         },
                     )
                     Screen.SEARCHING -> SearchingCard()
+                    Screen.CONNECTED -> (connected ?: lastConnected)?.let { ConnectedSection(it) } ?: SearchingCard()
                     Screen.DEVICE -> (status ?: lastStatus)?.let { DeviceSection(it) } ?: SearchingCard()
                 }
             }
@@ -443,6 +461,55 @@ private fun LevelBar(level: Int?, color: Color) {
                     .height(6.dp)
                     .background(Brush.horizontalGradient(listOf(color.copy(alpha = 0.6f), color)), RoundedCornerShape(50)),
             )
+        }
+    }
+}
+
+/* ───────────── Bluetooth ile bağlı ───────────── */
+
+@Composable
+private fun ConnectedSection(h: ConnectedHeadset) {
+    val overEar = h.name.contains("Max", ignoreCase = true) ||
+        h.name.contains("Solo", ignoreCase = true) || h.name.contains("Studio Pro", ignoreCase = true)
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        GlassCard(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("BLUETOOTH İLE BAĞLI", color = TextFaint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.6.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(h.name, color = TextHi, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+                }
+                Chip("Bağlı", Mint)
+            }
+        }
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                BatteryRing(h.level, false, 190.dp, stroke = 10.dp) {
+                    if (overEar) {
+                        PodArt(Art.OVER_EAR, false, Modifier.size(86.dp).alpha(if (h.level == null) 0.35f else 1f))
+                    } else {
+                        Box(Modifier.size(width = 110.dp, height = 64.dp).alpha(if (h.level == null) 0.35f else 1f)) {
+                            PodArt(Art.BUD_LEFT, true, Modifier.size(64.dp).align(Alignment.CenterStart))
+                            PodArt(Art.BUD_RIGHT, true, Modifier.size(64.dp).align(Alignment.CenterEnd))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Percent(h.level, false, big = 52.sp)
+                Text(
+                    if (h.level == null) "Pil bilgisi bekleniyor" else "Kulaklık pili",
+                    color = TextDim, fontSize = 14.sp,
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    if (h.level == null) {
+                        "Android pil bilgisini bağlandıktan kısa süre sonra alır. Bir şey çalmayı ya da kulaklığı çıkarıp takmayı dene."
+                    } else {
+                        "Android iki kulaklık için tek ortak değer verir. Sol, sağ ve kutu ayrıntısı için kutunun kapağını telefonun yanında aç."
+                    },
+                    color = TextFaint, fontSize = 12.sp, lineHeight = 17.sp, textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }

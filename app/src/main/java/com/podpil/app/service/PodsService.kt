@@ -16,10 +16,13 @@ import androidx.lifecycle.lifecycleScope
 import com.podpil.app.MainActivity
 import com.podpil.app.Prefs
 import com.podpil.app.R
+import com.podpil.app.ble.ConnectedHeadset
+import com.podpil.app.ble.ConnectedWatcher
 import com.podpil.app.ble.Pod
 import com.podpil.app.ble.PodKind
 import com.podpil.app.ble.PodsScanner
 import com.podpil.app.ble.PodsStatus
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -34,7 +37,7 @@ class PodsService : LifecycleService() {
             val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             } else 0
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, build(null), type)
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, build(null, null), type)
             true
         } catch (e: Exception) {
             false
@@ -45,13 +48,16 @@ class PodsService : LifecycleService() {
         }
 
         PodsScanner.acquire(this, TAG, lowLatency = false)
+        ConnectedWatcher.acquire(this, TAG)
         lifecycleScope.launch {
-            PodsScanner.state
-                .map { it?.copy(rssi = 0) }
+            combine(
+                PodsScanner.state.map { it?.copy(rssi = 0) },
+                ConnectedWatcher.state,
+            ) { s, c -> s to c }
                 .distinctUntilChanged()
-                .collect { status ->
+                .collect { (status, connected) ->
                     getSystemService(NotificationManager::class.java)
-                        ?.notify(NOTIFICATION_ID, build(status))
+                        ?.notify(NOTIFICATION_ID, build(status, connected))
                 }
         }
     }
@@ -69,10 +75,11 @@ class PodsService : LifecycleService() {
 
     override fun onDestroy() {
         PodsScanner.release(TAG)
+        ConnectedWatcher.release(TAG)
         super.onDestroy()
     }
 
-    private fun build(status: PodsStatus?): Notification {
+    private fun build(status: PodsStatus?, connected: ConnectedHeadset?): Notification {
         val open = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -84,7 +91,9 @@ class PodsService : LifecycleService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        val (title, text) = if (status == null) {
+        val (title, text) = if (status == null && connected != null) {
+            connected.name to (connected.level?.let { "Pil %$it" } ?: "Bağlı · pil bilgisi bekleniyor")
+        } else if (status == null) {
             "AirPods aranıyor" to "Kutuyu aç ya da kulaklıkları tak"
         } else if (status.model.kind == PodKind.OVER_EAR) {
             status.model.name to "Pil ${fmt(status.single)}"

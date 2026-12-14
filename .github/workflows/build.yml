@@ -29,7 +29,7 @@ jobs:
       - name: Release yayınla
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2-${{ github.run_number }}
+          tag_name: v1.3-${{ github.run_number }}
           name: PodPil ${{ github.run_number }}
           body: Telefonuna kurmak için aşağıdaki PodPil.apk dosyasına dokun.
           files: PodPil.apk

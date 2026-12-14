@@ -11,6 +11,7 @@ object Perms {
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             arrayOf(
                 Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_CONNECT,
                 Manifest.permission.ACCESS_FINE_LOCATION,
                 Manifest.permission.ACCESS_COARSE_LOCATION,
             )
@@ -20,7 +21,8 @@ object Perms {
 
     fun hasScan(context: Context): Boolean {
         val bt = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            granted(context, Manifest.permission.BLUETOOTH_SCAN)
+            (granted(context, Manifest.permission.BLUETOOTH_SCAN) &&
+                granted(context, Manifest.permission.BLUETOOTH_CONNECT))
         val loc = granted(context, Manifest.permission.ACCESS_FINE_LOCATION) ||
             granted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
         return bt && loc
