@@ -33,6 +33,10 @@ object PodsScanner {
     private val _state = MutableStateFlow<PodsStatus?>(null)
     val state: StateFlow<PodsStatus?> = _state.asStateFlow()
 
+    /** Tanı: görülen Apple sinyali ve çözülebilen AirPods paketi sayısı. */
+    private val _stats = MutableStateFlow(0 to 0)
+    val stats: StateFlow<Pair<Int, Int>> = _stats.asStateFlow()
+
     private val _scanning = MutableStateFlow(false)
     val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
 
@@ -96,8 +100,12 @@ object PodsScanner {
             .setReportDelay(0)
             .build()
 
+        // Ekran açıkken filtresiz tarama (bazı cihazlarda donanım filtresi Apple verisini kaçırıyor),
+        // arka planda ise ekran kapalıyken de çalışması için filtreli tarama.
+        val filters = if (mode == ScanSettings.SCAN_MODE_LOW_LATENCY) emptyList<ScanFilter>() else listOf(filter)
+
         try {
-            leScanner.startScan(listOf(filter), settings, callback)
+            leScanner.startScan(filters, settings, callback)
             scanner = leScanner
             activeMode = mode
             _scanning.value = true
@@ -143,9 +151,13 @@ object PodsScanner {
     }
 
     private fun handle(result: ScanResult) {
-        if (result.rssi < MIN_RSSI) return
-        val data = result.scanRecord?.getManufacturerSpecificData(APPLE_ID) ?: return
-        val parsed = PodsParser.parse(data, result.rssi) ?: return
+                val data = result.scanRecord?.getManufacturerSpecificData(APPLE_ID) ?: return
+        val parsed = if (result.rssi >= MIN_RSSI) PodsParser.parse(data, result.rssi) else null
+        main.post {
+            val (apple, pods) = _stats.value
+            _stats.value = (apple + 1) to (pods + if (parsed != null) 1 else 0)
+        }
+        if (parsed == null) return
         val now = SystemClock.elapsedRealtime()
         main.post {
             recent.addLast(Seen(now, parsed))

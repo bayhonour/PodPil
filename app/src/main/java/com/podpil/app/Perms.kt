@@ -9,12 +9,28 @@ import androidx.core.content.ContextCompat
 object Perms {
     val scan: Array<String>
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN)
+            arrayOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            )
         } else {
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         }
 
-    fun hasScan(context: Context): Boolean = scan.all { granted(context, it) }
+    fun hasScan(context: Context): Boolean {
+        val bt = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            granted(context, Manifest.permission.BLUETOOTH_SCAN)
+        val loc = granted(context, Manifest.permission.ACCESS_FINE_LOCATION) ||
+            granted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+        return bt && loc
+    }
+
+    fun locationEnabled(context: Context): Boolean {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+            ?: return true
+        return androidx.core.location.LocationManagerCompat.isLocationEnabled(lm)
+    }
 
     fun hasNotifications(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||

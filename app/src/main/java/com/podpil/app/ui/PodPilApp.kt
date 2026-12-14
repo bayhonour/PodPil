@@ -78,7 +78,7 @@ import com.podpil.app.ble.PodsScanner
 import com.podpil.app.ble.PodsStatus
 import com.podpil.app.service.PodsService
 
-private enum class Screen { PERMISSION, BLUETOOTH_OFF, SEARCHING, DEVICE }
+private enum class Screen { PERMISSION, BLUETOOTH_OFF, LOCATION_OFF, SEARCHING, DEVICE }
 
 private const val UI_TAG = "ui"
 
@@ -89,6 +89,7 @@ fun PodPilApp() {
 
     var hasScan by remember { mutableStateOf(Perms.hasScan(ctx)) }
     var btOn by remember { mutableStateOf(PodsScanner.isBluetoothOn(ctx)) }
+    var locOn by remember { mutableStateOf(Perms.locationEnabled(ctx)) }
     var notifyOn by remember { mutableStateOf(Prefs.notifyEnabled(ctx)) }
     var askedOnce by remember { mutableStateOf(false) }
 
@@ -103,6 +104,7 @@ fun PodPilApp() {
                 Lifecycle.Event.ON_START -> {
                     hasScan = Perms.hasScan(ctx)
                     btOn = PodsScanner.isBluetoothOn(ctx)
+                    locOn = Perms.locationEnabled(ctx)
                     notifyOn = Prefs.notifyEnabled(ctx)
                     if (hasScan) PodsScanner.acquire(ctx, UI_TAG, lowLatency = true)
                 }
@@ -156,6 +158,7 @@ fun PodPilApp() {
     val screen = when {
         !hasScan -> Screen.PERMISSION
         !btOn -> Screen.BLUETOOTH_OFF
+        !locOn -> Screen.LOCATION_OFF
         status == null -> Screen.SEARCHING
         else -> Screen.DEVICE
     }
@@ -163,7 +166,7 @@ fun PodPilApp() {
     val accent by animateColorAsState(
         when (screen) {
             Screen.DEVICE -> levelColor(status?.let { lowest(it) }, false)
-            Screen.BLUETOOTH_OFF -> Coral
+            Screen.BLUETOOTH_OFF, Screen.LOCATION_OFF -> Coral
             else -> Sky
         },
         tween(900), label = "accent",
@@ -190,9 +193,9 @@ fun PodPilApp() {
             ) { s ->
                 when (s) {
                     Screen.PERMISSION -> InfoCard(
-                        title = "Yakındaki cihazlar izni",
+                        title = "Bluetooth ve konum izni",
                         body = "PodPil, AirPods'un yaydığı Bluetooth sinyallerini okuyarak pil seviyesini gösterir. " +
-                            "Hiçbir veri telefonundan dışarı çıkmaz.",
+                            "Android bu tarama için konum izni ister; PodPil konumunu kullanmaz, hiçbir veri telefonundan çıkmaz.",
                         primary = "İzin ver",
                         onPrimary = { scanLauncher.launch(Perms.scan) },
                         secondary = if (askedOnce) "Uygulama ayarları" else null,
@@ -210,6 +213,17 @@ fun PodPilApp() {
                         onPrimary = {
                             ctx.startActivity(
                                 Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        },
+                    )
+                    Screen.LOCATION_OFF -> InfoCard(
+                        title = "Konum kapalı",
+                        body = "Android, Bluetooth cihazlarını görebilmek için konum servisinin açık olmasını istiyor. " +
+                            "PodPil konumunu kullanmaz.",
+                        primary = "Konumu aç",
+                        onPrimary = {
+                            ctx.startActivity(
+                                Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                             )
                         },
                     )
@@ -466,6 +480,12 @@ private fun SearchingCard() {
             Text(
                 "Kutunun kapağını telefonun yanında aç ya da kulaklıkları tak.",
                 color = TextDim, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center,
+            )
+            val stats by PodsScanner.stats.collectAsStateWithLifecycle()
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "Apple sinyali: ${stats.first}  ·  AirPods paketi: ${stats.second}",
+                color = TextFaint, fontSize = 12.sp, textAlign = TextAlign.Center,
             )
         }
     }
