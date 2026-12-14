@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -97,6 +98,7 @@ fun PodPilApp() {
 
     val status by PodsScanner.state.collectAsStateWithLifecycle()
     val connected by ConnectedWatcher.state.collectAsStateWithLifecycle()
+    val lastKnown by PodsScanner.lastKnown.collectAsStateWithLifecycle()
     var lastConnected by remember { mutableStateOf<ConnectedHeadset?>(null) }
     LaunchedEffect(connected) { connected?.let { lastConnected = it } }
     var lastStatus by remember { mutableStateOf<PodsStatus?>(null) }
@@ -245,7 +247,7 @@ fun PodPilApp() {
                         },
                     )
                     Screen.SEARCHING -> SearchingCard()
-                    Screen.CONNECTED -> (connected ?: lastConnected)?.let { ConnectedSection(it) } ?: SearchingCard()
+                    Screen.CONNECTED -> (connected ?: lastConnected)?.let { ConnectedSection(it, lastKnown) } ?: SearchingCard()
                     Screen.DEVICE -> (status ?: lastStatus)?.let { DeviceSection(it) } ?: SearchingCard()
                 }
             }
@@ -392,7 +394,7 @@ private fun PodTile(
 ) {
     GlassCard(modifier) {
         Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth().height(22.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(label.uppercase(), color = TextDim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp)
                 Spacer(Modifier.weight(1f))
                 when {
@@ -468,7 +470,7 @@ private fun LevelBar(level: Int?, color: Color) {
 /* ───────────── Bluetooth ile bağlı ───────────── */
 
 @Composable
-private fun ConnectedSection(h: ConnectedHeadset) {
+private fun ConnectedSection(h: ConnectedHeadset, lastKnown: Pair<PodsStatus, Long>?) {
     val overEar = h.name.contains("Max", ignoreCase = true) ||
         h.name.contains("Solo", ignoreCase = true) || h.name.contains("Studio Pro", ignoreCase = true)
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -502,15 +504,66 @@ private fun ConnectedSection(h: ConnectedHeadset) {
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    if (h.level == null) {
-                        "Android pil bilgisini bağlandıktan kısa süre sonra alır. Bir şey çalmayı ya da kulaklığı çıkarıp takmayı dene."
-                    } else {
-                        "Android iki kulaklık için tek ortak değer verir. Sol, sağ ve kutu ayrıntısı için kutunun kapağını telefonun yanında aç."
-                    },
+                    "Kulaklıklar takılıyken pil sinyali yaymaz. Güncel sol, sağ ve kutu değerleri için " +
+                        "AirPods'u kutuya koyup kapağı telefonun yanında aç.",
                     color = TextFaint, fontSize = 12.sp, lineHeight = 17.sp, textAlign = TextAlign.Center,
                 )
             }
         }
+        if (lastKnown != null) LastKnownCard(lastKnown.first, lastKnown.second)
+    }
+}
+
+@Composable
+private fun LastKnownCard(s: PodsStatus, time: Long) {
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    val mins = ((now - time) / 60_000).coerceAtLeast(0)
+    val ago = when {
+        mins < 1 -> "az önce"
+        mins < 60 -> "$mins dk önce"
+        mins < 60 * 24 -> "${mins / 60} sa önce"
+        else -> "${mins / (60 * 24)} gün önce"
+    }
+    val pro = s.model.kind == PodKind.BUDS_PRO
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("SON BİLİNEN DURUM", color = TextFaint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.6.sp)
+                Spacer(Modifier.weight(1f))
+                Text(ago, color = TextDim, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(16.dp))
+            if (s.model.kind == PodKind.OVER_EAR) {
+                MiniStat("Kulaklık", s.single, Art.OVER_EAR, false, Modifier.fillMaxWidth())
+            } else {
+                Row(Modifier.fillMaxWidth()) {
+                    MiniStat("Sol", s.left, Art.BUD_LEFT, pro, Modifier.weight(1f))
+                    MiniStat("Sağ", s.right, Art.BUD_RIGHT, pro, Modifier.weight(1f))
+                    MiniStat("Kutu", s.case, Art.CASE, pro, Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniStat(label: String, pod: Pod, art: Art, pro: Boolean, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        BatteryRing(pod.level, false, 72.dp, stroke = 5.dp) {
+            PodArt(
+                art, pro, Modifier.size(32.dp).alpha(if (pod.level == null) 0.35f else 1f),
+                led = levelColor(pod.level, false),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Percent(pod.level, false, big = 22.sp)
+        Text(label, color = TextDim, fontSize = 12.sp)
     }
 }
 

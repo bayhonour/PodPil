@@ -52,6 +52,15 @@ object PodsScanner {
     private var scanner: BluetoothLeScanner? = null
     private var activeMode: Int? = null
     private var lastSeenAt = 0L
+    private var startedAt = 0L
+    private var lastSavedAt = 0L
+
+    /** Son görülen ayrıntılı durum ve zamanı (duvar saati, ms) — kalıcı. */
+    private val _lastKnown = MutableStateFlow<Pair<PodsStatus, Long>?>(null)
+    val lastKnown: StateFlow<Pair<PodsStatus, Long>?> = _lastKnown.asStateFlow()
+
+    /** Android uzun süren taramayı ~30 dk sonra pasife çeker; bundan önce tazeleriz. */
+    private const val REFRESH_MS = 8 * 60_000L
 
     private class Seen(val at: Long, val status: PodsStatus)
     private val recent = ArrayDeque<Seen>()
@@ -62,8 +71,11 @@ object PodsScanner {
     /** [lowLatency] = ekran açıkken hızlı güncelleme. */
     fun acquire(context: Context, tag: String, lowLatency: Boolean) = onMain {
         appContext = context.applicationContext
+        if (_lastKnown.value == null) _lastKnown.value = PodsCache.load(context.applicationContext)
         clients[tag] = lowLatency
-        reconcile(force = !_scanning.value)
+        val age = SystemClock.elapsedRealtime() - startedAt
+        // Ekran her açıldığında taze tarama (Android'in 30 sn'de 5 başlatma sınırına takılmadan).
+        reconcile(force = !_scanning.value || (lowLatency && age > 30_000))
     }
 
     fun release(tag: String) = onMain {
@@ -115,6 +127,7 @@ object PodsScanner {
             scanner = leScanner
             activeMode = mode
             _scanning.value = true
+            startedAt = SystemClock.elapsedRealtime()
             main.removeCallbacks(tick)
             main.postDelayed(tick, 1_000)
         } catch (e: SecurityException) {
@@ -185,6 +198,12 @@ object PodsScanner {
         val best = recent.maxByOrNull { it.status.rssi }?.status
         if (best != null) {
             _state.value = best
+            val wall = System.currentTimeMillis()
+            _lastKnown.value = best to wall
+            if (now - lastSavedAt > 5_000) {
+                lastSavedAt = now
+                appContext?.let { PodsCache.save(it, best, wall) }
+            }
         } else if (now - lastSeenAt > STALE_MS) {
             _state.value = null
         }
@@ -192,7 +211,14 @@ object PodsScanner {
 
     private val tick: Runnable = object : Runnable {
         override fun run() {
-            publish(SystemClock.elapsedRealtime())
+            val now = SystemClock.elapsedRealtime()
+            val mode = activeMode
+            if (_scanning.value && mode != null && now - startedAt > REFRESH_MS) {
+                stopScan()
+                startScan(mode)
+                return
+            }
+            publish(now)
             if (_scanning.value) main.postDelayed(this, 1_000)
         }
     }
